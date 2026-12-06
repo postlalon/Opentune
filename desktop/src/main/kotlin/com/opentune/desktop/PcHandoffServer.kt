@@ -71,6 +71,7 @@ object PcHandoffServer {
         val index: Int = 0,
         val positionMs: Long = 0L,
         val play: Boolean = true,
+        val mode: String = "replace",
     )
 
     @Serializable
@@ -265,10 +266,24 @@ object PcHandoffServer {
         }
         val idx = req.index.coerceIn(songs.indices)
         val posMs = req.positionMs.coerceAtLeast(0L)
-        Player.playAll(songs, idx, startAtMs = posMs)
         val song = songs[idx]
-        _lastEvent.value = "Recibida: ${song.title}"
-        respond(ex, 200, StatusResponse(true, "Reproduciendo ${song.title}"))
+        when (req.mode.lowercase()) {
+            "play_next", "next" -> {
+                Player.playNext(songs)
+                _lastEvent.value = "Siguiente en cola: ${song.title}"
+                respond(ex, 200, StatusResponse(true, "Siguiente en PC: ${song.title}"))
+            }
+            "add_to_queue", "queue" -> {
+                Player.addToQueue(songs)
+                _lastEvent.value = "Agregada a cola: ${song.title}"
+                respond(ex, 200, StatusResponse(true, "Agregada a la cola de PC: ${song.title}"))
+            }
+            else -> {
+                Player.playAll(songs, idx, startAtMs = posMs)
+                _lastEvent.value = "Recibida: ${song.title}"
+                respond(ex, 200, StatusResponse(true, "Reproduciendo ${song.title}"))
+            }
+        }
     }
 
     private fun handleControl(ex: HttpExchange) {

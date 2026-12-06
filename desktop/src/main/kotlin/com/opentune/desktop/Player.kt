@@ -162,6 +162,39 @@ object Player {
         open(start.coerceIn(songs.indices), startAtMs.coerceAtLeast(0L))
     }
 
+    /** Inserts [songs] right after the currently playing song, or starts playing them if the queue is empty. */
+    fun playNext(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val q = _queue.value
+        val cur = _index.value
+        if (q.isEmpty() || cur !in q.indices) {
+            playAll(songs, 0)
+            return
+        }
+        val insertAt = (cur + 1).coerceIn(0, q.size)
+        _queue.value = q.toMutableList().apply { addAll(insertAt, songs) }
+        unshuffled?.let { orig ->
+            val currentId = q[cur].videoId
+            val origIdx = orig.indexOfFirst { it.videoId == currentId }
+            unshuffled = orig.toMutableList().apply {
+                if (origIdx >= 0) addAll((origIdx + 1).coerceAtMost(size), songs) else addAll(songs)
+            }
+        }
+    }
+
+    /** Appends [songs] to the end of the queue, or starts playing them if the queue is empty. */
+    fun addToQueue(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val q = _queue.value
+        val cur = _index.value
+        if (q.isEmpty() || cur !in q.indices) {
+            playAll(songs, 0)
+            return
+        }
+        _queue.value = q + songs
+        unshuffled?.let { orig -> unshuffled = orig + songs }
+    }
+
     /** Loads [songs] without playing them, for pictures of the window (DesktopShots). */
     internal fun cue(songs: List<Song>, at: Int) {
         _queue.value = songs

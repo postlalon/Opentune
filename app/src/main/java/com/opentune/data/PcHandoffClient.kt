@@ -10,10 +10,13 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -45,6 +48,14 @@ object PcHandoffClient {
         .readTimeout(5, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
         .build()
+
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    enum class QueueMode(val wire: String) {
+        PLAY_NOW("replace"),
+        PLAY_NEXT("play_next"),
+        ADD_TO_QUEUE("add_to_queue"),
+    }
 
     @Volatile private var playerRef: WeakReference<PlayerConnection>? = null
 
@@ -92,6 +103,7 @@ object PcHandoffClient {
         val index: Int,
         val positionMs: Long,
         val play: Boolean = true,
+        val mode: String = "replace",
     )
 
     @Serializable
@@ -242,6 +254,54 @@ object PcHandoffClient {
             withContext(Dispatchers.Main) { player.pause() }
         }
         return result
+    }
+
+    /** Sends one or more [songs] to the paired PC to play now, play next, or append to its queue. */
+    suspend fun sendSongs(context: Context, songs: List<Song>, mode: QueueMode): Result<String> {
+        val pc = load(context)
+        if (!pc.isConfigured) return Result.failure(IllegalStateException("Configura primero la IP y el PIN de tu PC."))
+        val valid = songs.filter { it.videoId.isNotBlank() }
+        if (valid.isEmpty()) return Result.failure(IllegalStateException("No hay canciones para enviar."))
+
+        val payload = HandoffRequest(
+            songs = valid.map {
+                HandoffSong(
+                    videoId = it.videoId,
+                    title = it.title,
+                    artist = it.artist,
+                    thumbnailUrl = it.thumbnailUrl,
+                    durationText = it.durationText,
+                )
+            },
+            index = 0,
+            positionMs = 0L,
+            play = true,
+            mode = mode.wire,
+        )
+
+        var result = postHandoff(pc.host, pc.port, pc.pin, payload)
+        if (result.isFailure) {
+            val discovered = discover(timeoutMs = 1000)
+            val match = discovered.firstOrNull { it.name.equals(pc.name, ignoreCase = true) } ?: discovered.firstOrNull()
+            if (match != null && match.ip != pc.host) {
+                val retry = postHandoff(match.ip, match.port, pc.pin, payload)
+                if (retry.isSuccess) {
+                    save(context, pc.copy(host = match.ip, port = match.port, name = match.name))
+                    result = retry
+                }
+            }
+        }
+        return result
+    }
+
+    /** Fire-and-forget helper for menus that close immediately on tap; reports outcome via [Pills]. */
+    fun sendSongsAsync(context: Context, songs: List<Song>, mode: QueueMode) {
+        val appCtx = context.applicationContext
+        bgScope.launch {
+            sendSongs(appCtx, songs, mode)
+                .onSuccess { msg -> Pills.info(msg, appCtx) }
+                .onFailure { err -> Pills.error(err.message ?: "No se pudo conectar con la PC", appCtx) }
+        }
     }
 
     private suspend fun postHandoff(host: String, port: Int, pin: String, payload: HandoffRequest): Result<String> = withContext(Dispatchers.IO) {
