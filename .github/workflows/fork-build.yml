@@ -1,0 +1,112 @@
+name: Fork Build (Android + Windows)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble Android APKs
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Prepare APK files
+        run: |
+          mkdir -p dist-android
+          for f in app/build/outputs/apk/release/*.apk; do
+            abi=$(basename "$f" .apk | sed -e 's/^app-//' -e 's/-release$//')
+            cp "$f" "dist-android/OpenTune-fork-${abi}.apk"
+          done
+          ls -lh dist-android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTune-Android-APKs
+          path: dist-android/*.apk
+
+  windows-desktop:
+    name: Build Windows Desktop
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Package Windows installer and portable app
+        shell: bash
+        run: ./gradlew --no-daemon :desktop:packageExe :desktop:createDistributable
+
+      - name: Prepare Windows files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-windows
+          bin=desktop/build/compose/binaries/main
+          cp "$bin"/exe/*.exe "dist-windows/OpenTune-fork-windows-x64-setup.exe"
+          pwsh -NoProfile -Command "Compress-Archive -Path '$bin/app/OpenTune' -DestinationPath 'dist-windows/OpenTune-fork-windows-x64-portable.zip' -Force"
+          ls -lh dist-windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTune-Windows
+          path: dist-windows/*
+
+  publish-release:
+    name: Publish Fork Release
+    needs: [android-apk, windows-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish to fork-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+          if gh release view fork-latest --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            gh release upload fork-latest release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create fork-latest release-assets/* \
+              --repo "${{ github.repository }}" \
+              --title "OpenTune Fork (Latest Build)" \
+              --notes "Compilación automática del fork: instalador y versión portable para Windows + APKs para Android." \
+              --prerelease
+          fi
