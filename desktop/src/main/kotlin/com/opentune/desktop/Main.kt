@@ -4,7 +4,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -60,29 +59,15 @@ fun main(args: Array<String>) {
         }
 
         if (traySupported) {
-            Tray(
-                icon = rememberLogo(Logo.APP),
-                tooltip = currentSong?.let { "OpenTune — ${it.title}" } ?: "OpenTune",
-                onAction = { DesktopForkState.showMain() },
-                menu = {
-                    Item(if (mainVisible) "Ocultar a la bandeja" else "Abrir OpenTune") {
-                        DesktopForkState.toggleMain()
-                    }
-                    Item(if (miniVisible) "Ocultar ventana flotante" else "Ventana flotante (Mini Player)") {
-                        DesktopForkState.toggleMini()
-                    }
-                    Separator()
-                    val playLabel = when {
-                        currentSong == null -> "Sin reproducción"
-                        playing -> "Pausar: ${currentSong.title.take(32)}"
-                        else -> "Reproducir: ${currentSong.title.take(32)}"
-                    }
-                    Item(playLabel, enabled = currentSong != null) { Player.toggle() }
-                    Item("Siguiente", enabled = currentSong != null) { Player.next() }
-                    Item("Anterior", enabled = currentSong != null) { Player.previous() }
-                    Separator()
-                    Item("Salir") { quitApp() }
-                },
+            DirectTaskbarTray(
+                mainVisible = mainVisible,
+                miniVisible = miniVisible,
+                currentSong = currentSong,
+                playing = playing,
+                onToggleMain = { DesktopForkState.toggleMain() },
+                onShowMain = { DesktopForkState.showMain() },
+                onToggleMini = { DesktopForkState.toggleMini() },
+                onQuit = ::quitApp,
             )
         }
 

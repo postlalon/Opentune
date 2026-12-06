@@ -119,6 +119,10 @@ object Player {
     private var incoming: Engine? = null
     /** Counts songs opened, so an engine left over from an earlier one is ignored. */
     private var generation = 0
+    /** Generation for which we already attempted a YouTube Music search fallback. */
+    private var fallbackGen = -1
+    /** Requested start offset for the current generation, preserved if fallback kicks in. */
+    private var requestedStartMs = 0L
     /** Whether the listener wants sound: true from play until pause. */
     @Volatile private var wanted = false
     private var upgradeJob: Job? = null
@@ -268,6 +272,7 @@ object Player {
             aheadJob?.cancel()
             incoming?.dispose(); incoming = null
             engine?.dispose(); engine = null
+            requestedStartMs = startAtMs.coerceAtLeast(0L)
             ++generation
         }
         val ready = upgrades[song.videoId]?.takeIf { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS }
@@ -356,7 +361,48 @@ object Player {
     private fun current(gen: Int, e: Engine) = synchronized(gate) { gen == generation && engine === e }
 
     private fun fail(song: Song, gen: Int) {
-        if (synchronized(gate) { gen != generation }) return
+        val tryFallback = synchronized(gate) {
+            if (gen != generation) return
+            val can = isYouTubeId(song.videoId) && song.title.isNotBlank() && fallbackGen != gen
+            if (can) fallbackGen = gen
+            can
+        }
+        if (tryFallback) {
+            val startAt = synchronized(gate) { requestedStartMs }
+            scope.launch {
+                val query = listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ")
+                val candidates = runCatching { Pages.search(query) }.getOrDefault(emptyList())
+                    .filter { it.videoId != song.videoId && isYouTubeId(it.videoId) }
+                val alt = candidates.firstOrNull {
+                    it.title.equals(song.title, ignoreCase = true) &&
+                        (song.artist.isBlank() || it.artist.contains(song.artist, ignoreCase = true) || song.artist.contains(it.artist, ignoreCase = true))
+                } ?: candidates.firstOrNull {
+                    it.title.contains(song.title, ignoreCase = true) || song.title.contains(it.title, ignoreCase = true)
+                } ?: candidates.firstOrNull()
+
+                if (alt != null && synchronized(gate) { gen == generation }) {
+                    System.err.println("Player: ${song.videoId} unavailable, retrying with fallback ${alt.videoId} (${alt.title})")
+                    val resolved = song.copy(
+                        videoId = alt.videoId,
+                        thumbnailUrl = song.thumbnailUrl ?: alt.thumbnailUrl,
+                        durationText = song.durationText ?: alt.durationText,
+                    )
+                    val idx = _index.value
+                    val q = _queue.value
+                    if (idx in q.indices && q[idx].videoId == song.videoId) {
+                        _queue.value = q.toMutableList().apply { this[idx] = resolved }
+                    }
+                    startBase(resolved, gen, atMs = startAt)
+                    return@launch
+                }
+                if (synchronized(gate) { gen == generation }) {
+                    _loading.value = false
+                    _playing.value = false
+                    _error.value = "Couldn't play ${song.title}"
+                }
+            }
+            return
+        }
         _loading.value = false
         _playing.value = false
         _error.value = "Couldn't play ${song.title}"
