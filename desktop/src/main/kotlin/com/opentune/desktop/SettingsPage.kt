@@ -69,7 +69,7 @@ import com.opentune.data.subsonic.Subsonic
 import kotlinx.coroutines.launch
 
 /** The groups of settings, in the bar at the top and down the page. */
-private enum class Group(val label: String) { LOOK("Look"), PLAYBACK("Playback"), SOURCES("Sources"), SOUND("Equalizer"), LYRICS("Lyrics"), ACCOUNTS("Accounts"), SERVER("Your server"), ABOUT("About") }
+private enum class Group(val label: String) { PC_CONNECT("PC & Teléfono"), LOOK("Look"), PLAYBACK("Playback"), SOURCES("Sources"), SOUND("Equalizer"), LYRICS("Lyrics"), ACCOUNTS("Accounts"), SERVER("Your server"), ABOUT("About") }
 
 /**
  * Settings, grouped into cards down a centred column, with a bar of the
@@ -98,6 +98,7 @@ internal fun SettingsPage() {
                 item(key = g) {
                     Box(Modifier.column()) {
                         when (g) {
+                            Group.PC_CONNECT -> PcConnectSection()
                             Group.LOOK -> AppearanceSection()
                             Group.PLAYBACK -> PlaybackSection()
                             Group.SOURCES -> SourcesSection()
@@ -515,6 +516,89 @@ private fun ConnectedSection() {
                 secret, { secret = it }, label = { Text("Shared secret") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(),
             )
+        }
+    }
+}
+
+@Composable
+private fun PcConnectSection() {
+    val minimizeToTray by DesktopForkState.minimizeToTray.collectAsState()
+    val miniVisible by DesktopForkState.miniVisible.collectAsState()
+    val handoffEnabled by PcHandoffServer.enabled.collectAsState()
+    val handoffRunning by PcHandoffServer.running.collectAsState()
+    val pin by PcHandoffServer.pin.collectAsState()
+    val lastEvent by PcHandoffServer.lastEvent.collectAsState()
+    val handoffError by PcHandoffServer.error.collectAsState()
+    val ips = remember(handoffRunning) { PcHandoffServer.localIps() }
+
+    Section("PC, Bandeja y Teléfono") {
+        SwitchRow(
+            "Minimizar a la barra de tareas al cerrar",
+            "Al pulsar cerrar (X), OpenTune sigue sonando en la bandeja del sistema junto al reloj.",
+            minimizeToTray,
+            DesktopForkState::setMinimizeToTray,
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Ventana flotante (Mini Player)", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Reproductor compacto siempre encima de tus ventanas con controles y buscador rápido de rolas.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(onClick = DesktopForkState::toggleMini) {
+                Text(if (miniVisible) "Ocultar" else "Abrir")
+            }
+        }
+        SwitchRow(
+            "Recibir canciones desde tu teléfono (Wi-Fi)",
+            "Permite enviar la canción actual y la cola desde OpenTune Android a esta PC en la misma red Wi-Fi.",
+            handoffEnabled,
+            PcHandoffServer::setEnabled,
+        )
+        if (handoffEnabled) {
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    if (handoffRunning) "Estado: Activo (${PcHandoffServer.pcName()} · puerto ${PcHandoffServer.HTTP_PORT})"
+                    else "Estado: Detenido",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (handoffRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "IP en tu Wi-Fi: " + (ips.joinToString(" · ").ifBlank { "Sin red local detectada" }),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("PIN de vinculación", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(pin, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { PcHandoffServer.regeneratePin() }) {
+                        Text("Nuevo PIN")
+                    }
+                }
+                Text(
+                    "En tu teléfono: abre OpenTune → Ajustes → Vincular dispositivo → Computer (o toca el botón de salida de audio en el reproductor) e ingresa este PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                lastEvent?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                handoffError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }

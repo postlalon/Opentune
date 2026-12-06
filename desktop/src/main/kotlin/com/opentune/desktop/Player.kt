@@ -150,12 +150,12 @@ object Player {
         if (Platform.isFxApplicationThread()) block() else Platform.runLater(block)
     }
 
-    fun playAll(songs: List<Song>, start: Int) {
+    fun playAll(songs: List<Song>, start: Int, startAtMs: Long = 0L) {
         if (songs.isEmpty()) return
         unshuffled = null
         _shuffled.value = false
         _queue.value = songs
-        open(start.coerceIn(songs.indices))
+        open(start.coerceIn(songs.indices), startAtMs.coerceAtLeast(0L))
     }
 
     /** Loads [songs] without playing them, for pictures of the window (DesktopShots). */
@@ -254,7 +254,7 @@ object Player {
     fun positionMs(): Long = synchronized(gate) { engine }?.positionMs() ?: 0L
     fun durationMs(): Long = synchronized(gate) { engine }?.durationMs() ?: 0L
 
-    private fun open(i: Int) {
+    private fun open(i: Int, startAtMs: Long = 0L) {
         val song = _queue.value.getOrNull(i) ?: return
         _index.value = i
         _error.value = null
@@ -271,7 +271,7 @@ object Player {
             ++generation
         }
         val ready = upgrades[song.videoId]?.takeIf { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS }
-        if (ready != null) start(song, gen, ready, takeover = false) else startBase(song, gen)
+        if (ready != null && startAtMs == 0L) start(song, gen, ready, takeover = false) else startBase(song, gen, atMs = startAtMs)
         upgradeJob = scope.launch {
             findUpgrades(song, gen)
             // Then the next song's, so it can start in its best quality.
